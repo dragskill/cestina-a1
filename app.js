@@ -7,8 +7,81 @@ const weeklyTopics = [
   [], [9], [17]
 ];
 
+const rulePractice = {
+  1: {
+    text: 'После Dám si («я возьму»), mám («у меня есть») и chci («я хочу») слово описывает то, что мы берём, имеем или хотим. В этих примерах женский род меняет окончание: káva → kávu, voda → vodu, rýže → rýži. Слова čaj и pivo сохраняют форму. Формы být для повтора: jsem, jsi, je, jsme, jste, jsou.',
+    examples: [['Dám si kávu.', 'Я возьму кофе.'], ['Dám si čaj.', 'Я возьму чай.']],
+    prompt: 'Сравни káva → kávu и čaj → čaj. Затем закрой примеры и скажи «Я возьму воду». Слово «вода» по-чешски — voda.',
+    answer: 'Dám si vodu.'
+  },
+  2: {
+    examples: [['Bydlím v Praze.', 'Я живу в Праге.'], ['Jsem na poště.', 'Я на почте.']],
+    prompt: 'Закрой примеры и скажи «Я в школе». Начни с Jsem, используй слово škola.',
+    answer: 'Jsem ve škole.'
+  },
+  3: {
+    text: 'Глагол mít: mám, máš, má, máme, máte, mají. Сравни můj bratr, moje sestra и moje auto. После mám формы некоторых одушевлённых существительных мужского рода меняются: bratr → bratra, pes → psa.',
+    examples: [['To je můj bratr.', 'Это мой брат.'], ['Mám bratra.', 'У меня есть брат.']],
+    prompt: 'Скажи «У меня есть собака». Начни с Mám, используй слово pes.',
+    answer: 'Mám psa.'
+  },
+  4: {
+    examples: [['Jsou dvě hodiny.', 'Сейчас два часа.'], ['Je pět hodin.', 'Сейчас пять часов.']],
+    prompt: 'Закрой примеры и скажи «Сейчас три часа». Слово «три» — tři.',
+    answer: 'Jsou tři hodiny.'
+  },
+  5: {
+    examples: [['Dívám se na film.', 'Я смотрю фильм.'], ['Večer se dívám na film.', 'Вечером я смотрю фильм.']],
+    prompt: 'Скажи «Вечером я возьму чай». Начни с Večer, затем используй dám si čaj. Проверь, где оказалось si.',
+    answer: 'Večer si dám čaj.'
+  },
+  6: {
+    examples: [['Včera jsem pracoval.', 'Вчера я работал.'], ['Jana včera pracovala.', 'Яна вчера работала.']],
+    prompt: 'Скажи «Я вчера был дома» или «Я вчера была дома». Начни с Včera. «Дома» — doma.',
+    answer: 'Včera jsem byl doma. / Včera jsem byla doma.'
+  },
+  7: {
+    examples: [['To je nový dům.', 'Это новый дом.'], ['To je nová taška.', 'Это новая сумка.'], ['To je nové auto.', 'Это новая машина.']],
+    prompt: 'Скажи «Это новая кухня». Слово «кухня» — kuchyně, женский род.',
+    answer: 'To je nová kuchyně.'
+  },
+  8: {
+    examples: [['Zítra budu pracovat.', 'Завтра я буду работать.'], ['V sobotu půjdeme do kina.', 'В субботу мы пойдём в кино.']],
+    prompt: 'Замени «я буду» на «мы будем» в первом примере.',
+    answer: 'Zítra budeme pracovat.'
+  },
+  9: {
+    examples: [['Musím odpočívat.', 'Мне нужно отдыхать.'], ['Můžu přijít zítra.', 'Я могу прийти завтра.'], ['Chci pít čaj.', 'Я хочу пить чай.']],
+    prompt: 'Скажи «Я хочу отдыхать». Возьми chci из третьей фразы и odpočívat из первой.',
+    answer: 'Chci odpočívat.'
+  },
+  10: {
+    examples: [['Jsem z Prahy.', 'Я из Праги.'], ['Jdu ze školy.', 'Я иду из школы.']],
+    prompt: 'Скажи «Я иду из города». Начни с Jdu z, используй слово město.',
+    answer: 'Jdu z města.'
+  },
+  12: {
+    examples: [['Jedu do Prahy.', 'Я еду в Прагу.'], ['Jedu na dovolenou.', 'Я еду в отпуск.']],
+    prompt: 'Скажи «Я еду в Италию». Начни с Jedu и используй слово Itálie.',
+    answer: 'Jedu do Itálie.'
+  },
+  13: {
+    examples: [['Narozeniny mám prvního ledna.', 'У меня день рождения первого января.'], ['Štědrý den je dvacátého čtvrtého prosince.', 'Сочельник — двадцать четвёртого декабря.']],
+    prompt: 'Назови по-чешски дату «первого января».',
+    answer: 'prvního ledna'
+  }
+};
+
 for (const week of weeks) {
   for (const [day, session] of week.sessions.entries()) {
+    const rule = session.tasks.find(task => task.key === 'rule');
+    if (rule && rulePractice[week.id]) {
+      const practice = rulePractice[week.id];
+      rule.instruction = practice.prompt;
+      if (practice.text) rule.text = practice.text;
+      rule.examples = practice.examples;
+      rule.answer = practice.answer;
+    }
     if (week.id === 11) {
       session.tasks.push(
         { key: 'test-retry', title: 'Повторная попытка', minutes: 15,
@@ -201,8 +274,13 @@ function answerBox(answer, label = 'Ответы для сверки') {
 
 function taskDetails(task) {
   return `<div class="task-details">
-    <p>${escaped(task.instruction)}</p>
-    ${task.text ? `<p class="task-example">${escaped(task.text)}</p>` : ''}
+    ${task.examples ? `
+      <div style="display:grid;gap:9px;width:100%">
+        <p class="task-example">${escaped(task.text)}</p>
+        <details class="answers" open><summary>Примеры с переводом</summary>${pairsTable(task.examples)}</details>
+        <p><b>Попробуй сам.</b> ${escaped(task.instruction)}</p>
+      </div>` : `<p>${escaped(task.instruction)}</p>
+      ${task.text ? `<p class="task-example">${escaped(task.text)}</p>` : ''}`}
     ${task.items ? `<ul class="exercise-list">${task.items.map(text => `<li>${escaped(text)}</li>`).join('')}</ul>` : ''}
     ${task.cards ? `<button class="button subtle" data-action="task-cards" data-value="${task.key}">Открыть карточки <span aria-hidden="true">→</span></button>` : ''}
     ${Number.isInteger(task.phraseTopic) ? `<button class="button subtle" data-action="open-phrase" data-value="${task.phraseTopic}">Открыть фразы и диалог</button>` : ''}
@@ -213,7 +291,7 @@ function taskDetails(task) {
       <thead><tr>${task.table[0].map(col => `<th scope="col">${escaped(col)}</th>`).join('')}</tr></thead>
       <tbody>${task.table.slice(1).map(row => `<tr>${row.map(col => `<td lang="cs">${escaped(col)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>` : ''}
     ${task.link ? `<a class="button subtle" href="${escaped(task.link[0])}" target="_blank" rel="noopener">${escaped(task.link[1])} ↗</a>` : ''}
-    ${answerBox(task.answer)}
+    ${answerBox(task.answer, task.examples ? 'Проверить ответ' : undefined)}
     ${task.alternative ? `<details class="answers"><summary>Если больше двух ошибок в «Пишу»</summary><b>${escaped(task.alternative.title)}</b>
       <ul class="exercise-list">${task.alternative.items.map(text => `<li>${escaped(text)}</li>`).join('')}</ul>
       ${answerBox(task.alternative.answer)}</details>` : ''}
