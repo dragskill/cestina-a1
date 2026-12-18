@@ -52,12 +52,19 @@ function loadProgress() {
   try {
     const data = JSON.parse(localStorage.getItem(storageKey) || '{}');
     return { checked: data.checked || {}, known: data.known || {}, timers: data.timers || {},
-      selection: data.selection, activeId: data.activeId || null };
+      selection: data.selection, activeId: data.activeId || null,
+      audio: data.audio || { editing: false, voice: '' } };
   } catch {
-    return { checked: {}, known: {}, timers: {}, activeId: null };
+    return { checked: {}, known: {}, timers: {}, activeId: null, audio: { editing: false, voice: '' } };
   }
 }
 const progress = loadProgress();
+const recordings = new Set();
+let audioDatabase;
+let audioPlayer;
+let audioURL;
+let currentAudioKey;
+let playbackRequest = 0;
 const today = weeks.flatMap(w => w.sessions.map((s, i) => [w.id, i, s.date]))
   .find(([, , date]) => date === todayKey());
 
@@ -122,7 +129,7 @@ function meter(value, label) {
 }
 
 function sidebar() {
-  const nav = [['plan','▤','План занятий'], ['cards','◫','Карточки'], ['phrases','≋','Фразы и диалоги'], ['progress','↗','Прогресс']];
+  const nav = [['plan','▤','План занятий'], ['cards','◫','Карточки'], ['phrases','≋','Фразы и диалоги'], ['progress','↗','Прогресс'], ['audio','♫','Озвучка']];
   return `<aside class="sidebar" aria-label="Меню курса">
       <button class="brand" data-action="view" data-value="plan">
         <span class="brand-mark" aria-hidden="true">Č</span><span>Čeština<span class="brand-period">.</span><small>Чешский A1</small></span>
@@ -192,7 +199,8 @@ function taskDetails(task) {
     ${task.items ? `<ul class="exercise-list">${task.items.map(text => `<li>${escaped(text)}</li>`).join('')}</ul>` : ''}
     ${task.cards ? `<button class="button subtle" data-action="task-cards" data-value="${task.key}">Открыть карточки <span aria-hidden="true">→</span></button>` : ''}
     ${Number.isInteger(task.phraseTopic) ? `<button class="button subtle" data-action="open-phrase" data-value="${task.phraseTopic}">Открыть фразы и диалог</button>` : ''}
-    ${task.dictation ? `<button class="button subtle" data-action="dictation" data-value="${task.key}">Прослушать</button>${answerBox(task.dictation,'Показать текст диктанта')}` : ''}
+    ${task.dictation ? `<button class="button subtle" data-action="play-audio" data-value="task:${selection.week}:${selection.day}:${task.key}">Прослушать</button>
+    ${audioTools('task:' + selection.week + ':' + selection.day + ':' + task.key)}${answerBox(task.dictation,'Показать текст диктанта')}` : ''}
     ${task.pairs ? pairsTable(task.pairs) : ''}
     ${task.table ? `<details class="answers"><summary>Таблица глаголов</summary><div class="table-scroll"><table>
       <thead><tr>${task.table[0].map(col => `<th scope="col">${escaped(col)}</th>`).join('')}</tr></thead>
@@ -313,11 +321,12 @@ function flashcards() {
         <strong lang="${side === 0 ? 'cs' : 'ru'}">${escaped(pair[side])}</strong>
         <span class="flash-hint">Нажми, чтобы перевернуть ↻</span></button>
         <div class="flash-controls">
+          <button class="button icon-button" data-action="play-audio" data-value="card:${d.id}:${i}" aria-label="Прослушать по-чешски" title="Прослушать по-чешски">♫</button>
           <button class="button icon-button" data-action="previous-card" aria-label="Предыдущая карточка" ${visible.length<2 ? 'disabled' : ''}>←</button>
           <span aria-live="polite">${deckState.index + 1} / ${visible.length}</span>
           <button class="button icon-button" data-action="next-card" aria-label="Следующая карточка" ${visible.length<2 ? 'disabled' : ''}>→</button>
           <button class="button ${known ? 'subtle' : 'primary'} know-card" data-action="known" aria-pressed="${known}">${known ? '✓ Уже знаю' : 'Отметить «Знаю»'}</button>
-        </div>` : '<div class="flashcard empty"><strong>Все слова выучены</strong><p>Выключи фильтр, чтобы повторить этот набор целиком.</p></div>'}
+        </div>${audioTools('card:' + d.id + ':' + i)}` : '<div class="flashcard empty"><strong>Все слова выучены</strong><p>Выключи фильтр, чтобы повторить этот набор целиком.</p></div>'}
       </section>
       <aside class="panel flash-settings">
         <h2>${escaped(d.title)}</h2><div class="course-count"><b>${knownCount}<span>/${deckState.order.length}</span></b><span>слов отмечено</span></div>
@@ -337,8 +346,11 @@ function phraseRow(row, index, packId, dialogue = false) {
   return `<div class="phrase-row">
     ${dialogue ? `<span class="phrase-role" aria-label="Собеседник ${row.role}">${row.role}</span>` : ''}
     <div><b lang="cs">${escaped(row.czech)}</b><p>${escaped(row.russian)}</p></div>
-    <button class="button icon-button phrase-audio" aria-label="Озвучить: ${escaped(row.czech)}"
-      title="Прослушать" data-action="phrase-audio" data-value="${packId}:${dialogue ? 'dialogue' : 'phrases'}:${index}">♫</button>
+    <div class="phrase-controls">
+      <button class="button icon-button phrase-audio" aria-label="Озвучить: ${escaped(row.czech)}"
+        title="Прослушать" data-action="play-audio" data-value="line:${packId}:${dialogue ? 'dialogue' : 'phrases'}:${index}">♫</button>
+      ${audioTools('line:' + packId + ':' + (dialogue ? 'dialogue' : 'phrases') + ':' + index)}
+    </div>
   </div>`;
 }
 
@@ -358,7 +370,8 @@ function phraseResults() {
   return `<section class="panel phrase-group"><h2>${escaped(pack.name)}</h2>
     ${pack.phrases.map((row,i) => phraseRow(row,i,phraseTopic)).join('')}</section>
     <section class="panel phrase-group dialogue-group">
-      <div class="section-head"><h2>${escaped(pack.title)}</h2><button class="button subtle" data-action="play-dialogue">Озвучить диалог</button></div>
+      <div class="section-head"><h2>${escaped(pack.title)}</h2><button class="button subtle" data-action="play-audio" data-value="dialogue:${phraseTopic}">Озвучить диалог</button></div>
+      ${audioTools('dialogue:' + phraseTopic)}
       ${pack.dialogue.map((row,i) => phraseRow(row,i,phraseTopic,true)).join('')}
     </section>`;
 }
@@ -399,7 +412,7 @@ function progressPage() {
 
 function render(focusAction = '') {
   app.innerHTML = `<div class="shell">${sidebar()}<main id="main" tabindex="-1" class="main">
-     ${view === 'plan' ? plan() : view === 'cards' ? flashcards() : view === 'phrases' ? phrasesPage() : progressPage()}
+     ${view === 'plan' ? plan() : view === 'cards' ? flashcards() : view === 'phrases' ? phrasesPage() : view === 'audio' ? audioSettings() : progressPage()}
      <p id="status" class="status" role="status">${escaped(hint)}</p>
      </main></div>`;
   updateTimer();
@@ -479,14 +492,185 @@ function stepCard(offset) {
   deckState.flip = false;
   render(offset > 0 ? 'next-card' : 'previous-card');
 }
+function audioSettings() {
+  const voices = czechVoices();
+  const available = voices.some(voice => voice.voiceURI === progress.audio.voice);
+  return `${header('Озвучка')}
+    <section class="page-intro"><h1>Настройка озвучки</h1><p>Используй чешский голос устройства или добавляй свои аудиофайлы.</p></section>
+    <section class="panel audio-settings">
+      <h2>Своя озвучка</h2>
+      <label class="filter-label"><input id="audio-edit" type="checkbox" ${progress.audio.editing ? 'checked' : ''}> Показать кнопки добавления аудио</label>
+      <p>Включи настройку, затем открой нужную фразу, диалог, карточку или диктант. Нажми «Добавить аудио» и выбери файл, например MP3, M4A или WAV.</p>
+      <p>Файлы сохраняются на этом устройстве в браузере. Запись воспроизводится кнопкой прослушивания.</p>
+    </section>
+    <section class="panel audio-settings">
+      <h2>Автоматическая озвучка</h2>
+      ${voices.length ? `<label class="select-label">Чешский голос
+          <select id="audio-voice"><option value="" ${available ? '' : 'selected'}>По умолчанию</option>
+          ${voices.map(voice => `<option value="${escaped(voice.voiceURI)}" ${voice.voiceURI === progress.audio.voice ? 'selected' : ''}>${escaped(voice.name)}</option>`).join('')}</select>
+        </label><button class="button subtle" data-action="audio-test">Проверить голос</button>` :
+        '<p>Браузер пока не нашёл чешский голос. Можно добавить аудиофайл или установить чешский голос в настройках устройства.</p>'}
+    </section>`;
+}
+
+function audioTools(key) {
+  const hasAudio = recordings.has(key);
+  return `${hasAudio ? '<span class="audio-badge">Своя запись</span>' : ''}${progress.audio.editing ?
+    `<button class="button subtle audio-upload" data-action="upload-audio" data-value="${escaped(key)}">${hasAudio ? 'Заменить аудио' : 'Добавить аудио'}</button>
+     ${hasAudio ? `<button class="button subtle audio-upload" data-action="remove-audio" data-value="${escaped(key)}">Убрать запись</button>` : ''}` : ''}`;
+}
+
+function audioStore() {
+  if (!window.indexedDB) return Promise.reject(new Error('Хранилище недоступно'));
+  if (!audioDatabase) audioDatabase = new Promise((resolve, reject) => {
+    const request = window.indexedDB.open('czech-a1-audio', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('recordings');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+  });
+  return audioDatabase;
+}
+
+async function audioTransaction(mode, operation) {
+  const db = await audioStore();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('recordings', mode);
+    const request = operation(transaction.objectStore('recordings'));
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = transaction.onerror = () => reject(transaction.error || request.error);
+  });
+}
+
+function notifyAudio(message) {
+  let status = document.querySelector('#audio-notice');
+  if (!status) {
+    status = document.createElement('div');
+    status.id = 'audio-notice';
+    status.className = 'audio-notice';
+    status.setAttribute('role','status');
+    document.body.append(status);
+  }
+  status.hidden = false;
+  status.textContent = message;
+  window.clearTimeout(notifyAudio.hide);
+  notifyAudio.hide = window.setTimeout(() => { status.hidden = true; }, 6500);
+}
+
+function chooseAudio(key) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'audio/*,.mp3,.m4a,.wav,.ogg,.webm,.aac,.flac,.mp4';
+  input.hidden = true;
+  document.body.append(input);
+  input.addEventListener('cancel', () => input.remove(), { once: true });
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    input.remove();
+    if (!file) return;
+    if (!file.type.startsWith('audio/') && !/\.(mp3|m4a|wav|ogg|webm|aac|flac|mp4)$/i.test(file.name)) {
+      notifyAudio('Выбери аудиофайл, например MP3, M4A или WAV.');
+      return;
+    }
+    try {
+      await audioTransaction('readwrite', store => store.put(file, key));
+      recordings.add(key);
+      render();
+      notifyAudio('Запись сохранена. Нажми кнопку прослушивания.');
+    } catch {
+      notifyAudio('Браузер не смог сохранить запись. Проверь свободное место и попробуй снова.');
+    }
+  }, { once: true });
+  input.click();
+}
+
+async function removeAudio(key) {
+  if (!window.confirm('Убрать свою запись для этого фрагмента?')) return;
+  try {
+    await audioTransaction('readwrite', store => store.delete(key));
+    if (currentAudioKey === key) stopAudio();
+    recordings.delete(key);
+    render();
+    notifyAudio('Запись убрана.');
+  } catch {
+    notifyAudio('Не удалось убрать запись. Попробуй снова.');
+  }
+}
+
+function textForAudio(key) {
+  const [kind, a, b, c] = key.split(':');
+  if (kind === 'card') return decks.find(d => d.id === Number(a))?.pairs[Number(b)]?.[0];
+  if (kind === 'line') return phraseBook[Number(a)]?.[b]?.[Number(c)]?.czech;
+  if (kind === 'dialogue') return phraseBook[Number(a)]?.dialogue.map(row => row.czech).join(' ');
+  if (kind === 'task') return weekById(Number(a))?.sessions[Number(b)]?.tasks.find(task => task.key === c)?.dictation;
+  return '';
+}
+
+function czechVoices() {
+  return (window.speechSynthesis?.getVoices() || []).filter(voice => /^cs(?:-|$)/i.test(voice.lang));
+}
+
+function stopAudio() {
+  playbackRequest++;
+  window.speechSynthesis?.cancel();
+  document.querySelector('#audio-playback')?.remove();
+  if (audioPlayer) {
+    audioPlayer.pause();
+    audioPlayer = null;
+  }
+  if (audioURL) {
+    URL.revokeObjectURL(audioURL);
+    audioURL = null;
+  }
+  currentAudioKey = null;
+}
+
+async function playAudio(key) {
+  stopAudio();
+  const request = playbackRequest;
+  try {
+    const file = await audioTransaction('readonly', store => store.get(key));
+    if (request !== playbackRequest) return;
+    if (file) {
+      audioURL = URL.createObjectURL(file);
+      const player = new Audio(audioURL);
+      audioPlayer = player;
+      currentAudioKey = key;
+      player.addEventListener('ended', () => { if (audioPlayer === player) stopAudio(); }, { once: true });
+      player.addEventListener('error', () => {
+        if (audioPlayer === player) {
+          stopAudio();
+          notifyAudio('Этот аудиоформат не воспроизводится. Попробуй MP3 или WAV.');
+        }
+      }, { once: true });
+      try {
+        await player.play();
+      } catch {
+        if (audioPlayer !== player) return;
+        player.controls = true;
+        player.id = 'audio-playback';
+        player.className = 'audio-playback';
+        player.setAttribute('aria-label', 'Воспроизвести свою запись');
+        document.body.append(player);
+        player.focus();
+      }
+      return;
+    }
+  } catch {
+    if (request !== playbackRequest) return;
+  }
+  const text = textForAudio(key);
+  if (text) speak({ dictation: text }, true);
+}
+
 function speak(task, isPhrase = false) {
   const engine = window.speechSynthesis;
   if (!engine || typeof SpeechSynthesisUtterance !== 'function') {
     hint = isPhrase ? 'Озвучка недоступна в этом браузере.' : 'Озвучка недоступна в этом браузере. Текст диктанта можно открыть ниже.';
   } else {
-    const voice = engine.getVoices().find(v => /^cs(?:-|$)/i.test(v.lang));
+    const voices = czechVoices();
+    const voice = voices.find(v => v.voiceURI === progress.audio.voice) || voices[0];
     if (!voice) {
-      hint = 'Установи чешский голос в настройках озвучки устройства, чтобы слушать чешский текст.';
+      hint = 'Чешский голос не найден. В разделе «Озвучка» можно включить добавление своих записей.';
     } else {
       const phrase = new SpeechSynthesisUtterance(task.dictation);
       phrase.voice = voice;
@@ -501,9 +685,15 @@ function speak(task, isPhrase = false) {
       hint = '';
     }
   }
+  if (hint) notifyAudio(hint);
   updateTimer();
 }
 window.speechSynthesis?.getVoices();
+window.speechSynthesis?.addEventListener('voiceschanged', () => { if (view === 'audio') render(); });
+if (window.indexedDB) audioTransaction('readonly', store => store.getAllKeys()).then(keys => {
+  for (const key of keys) recordings.add(key);
+  if (keys.length) render();
+}).catch(() => {});
 
 app.addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
@@ -574,15 +764,13 @@ app.addEventListener('click', event => {
       render();
       window.scrollTo(0, 0);
       break;
-    case 'phrase-audio': {
-      const [pack, group, index] = value.split(':');
-      speak({ dictation: phraseBook[pack][group][index].czech }, true);
+    case 'play-audio': void playAudio(value); break;
+    case 'upload-audio': chooseAudio(value); break;
+    case 'remove-audio': void removeAudio(value); break;
+    case 'audio-test':
+      stopAudio();
+      speak({ dictation: 'Dobrý den! Jak se máte?' }, true);
       break;
-    }
-    case 'play-dialogue':
-      speak({ dictation: phraseBook[phraseTopic].dialogue.map(row => row.czech).join(' ') }, true);
-      break;
-    case 'dictation': speak(currentSession().tasks.find(t => t.key === value)); break;
     case 'flip':
       deckState.flip = !deckState.flip;
       render('flip');
@@ -628,7 +816,15 @@ app.addEventListener('input', event => {
 
 app.addEventListener('change', event => {
   const input = event.target;
-  if (input.dataset.task) {
+  if (input.id === 'audio-edit') {
+    progress.audio.editing = input.checked;
+    save();
+    render();
+    document.querySelector('#audio-edit')?.focus({ preventScroll: true });
+  } else if (input.id === 'audio-voice') {
+    progress.audio.voice = input.value;
+    save();
+  } else if (input.dataset.task) {
     const id = taskId(currentWeek(), selection.day, input.dataset.task);
     if (input.checked) progress.checked[id] = true;
     else delete progress.checked[id];
