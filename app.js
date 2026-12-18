@@ -73,23 +73,30 @@ function validSelection(value) {
   return w?.sessions[value.day] ? { week: w.id, day: value.day } : null;
 }
 
-function firstUnfinished() {
-  for (const week of weeks.filter(w => !w.bonus)) {
+function restoredTask() {
+  const tasks = weekById(selection.week).sessions[selection.day].tasks;
+  return tasks.find(task => progress.activeId === taskId(weekById(selection.week), selection.day, task.key))?.key
+    || tasks.find(task => task.key === progress.selection?.task)?.key || null;
+}
+
+function firstUnfinished(after) {
+  for (const week of weeks.filter(w => !w.bonus && (!after || w.id >= after.week))) {
     const day = week.sessions.findIndex((session, day) =>
+      (!after || week.id > after.week || day > after.day) &&
       session.tasks.some(t => !progress.checked[taskId(week, day, t.key)]));
     if (day >= 0) return { week: week.id, day };
   }
-  return { week: 1, day: 0 };
+  return after ? firstUnfinished() : { week: 1, day: 0 };
 }
 
 let selection = validSelection(progress.selection) || (today ? { week: today[0], day: today[1] } : firstUnfinished());
 let view = 'plan';
-let selectedTask = null;
+let selectedTask = restoredTask();
 let showTaskDetails = true;
 const deckState = { deck: 1, start: 0, stop: null, index: 0, flip: false, reverse: false, pendingOnly: false, order: [] };
 
 function save() {
-  progress.selection = selection;
+  progress.selection = { ...selection, task: selectedTask };
   try {
     localStorage.setItem(storageKey, JSON.stringify(progress));
   } catch {
@@ -516,7 +523,10 @@ function audioSettings() {
 function audioTools(key) {
   const hasAudio = recordings.has(key);
   return `${hasAudio ? '<span class="audio-badge">Своя запись</span>' : ''}${progress.audio.editing ?
-    `<button class="button subtle audio-upload" data-action="upload-audio" data-value="${escaped(key)}">${hasAudio ? 'Заменить аудио' : 'Добавить аудио'}</button>
+     `<label class="button subtle audio-upload audio-picker">
+      ${hasAudio ? 'Заменить аудио' : 'Добавить аудио'}
+      <input type="file" data-audio-key="${escaped(key)}" accept="audio/*,.mp3,.m4a,.wav,.ogg,.webm,.aac,.flac,.mp4">
+     </label>
      ${hasAudio ? `<button class="button subtle audio-upload" data-action="remove-audio" data-value="${escaped(key)}">Убрать запись</button>` : ''}` : ''}`;
 }
 
@@ -556,31 +566,21 @@ function notifyAudio(message) {
   notifyAudio.hide = window.setTimeout(() => { status.hidden = true; }, 6500);
 }
 
-function chooseAudio(key) {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'audio/*,.mp3,.m4a,.wav,.ogg,.webm,.aac,.flac,.mp4';
-  input.hidden = true;
-  document.body.append(input);
-  input.addEventListener('cancel', () => input.remove(), { once: true });
-  input.addEventListener('change', async () => {
-    const file = input.files[0];
-    input.remove();
-    if (!file) return;
-    if (!file.type.startsWith('audio/') && !/\.(mp3|m4a|wav|ogg|webm|aac|flac|mp4)$/i.test(file.name)) {
-      notifyAudio('Выбери аудиофайл, например MP3, M4A или WAV.');
-      return;
-    }
-    try {
-      await audioTransaction('readwrite', store => store.put(file, key));
-      recordings.add(key);
-      render();
-      notifyAudio('Запись сохранена. Нажми кнопку прослушивания.');
-    } catch {
-      notifyAudio('Браузер не смог сохранить запись. Проверь свободное место и попробуй снова.');
-    }
-  }, { once: true });
-  input.click();
+async function saveAudio(key, file) {
+  if (!file) return;
+  if (!file.type.startsWith('audio/') && !/\.(mp3|m4a|wav|ogg|webm|aac|flac|mp4)$/i.test(file.name)) {
+    notifyAudio('Выбери аудиофайл, например MP3, M4A или WAV.');
+    return;
+  }
+  try {
+    await audioTransaction('readwrite', store => store.put(file, key));
+    if (currentAudioKey === key) stopAudio();
+    recordings.add(key);
+    render();
+    notifyAudio('Запись сохранена. Нажми кнопку прослушивания.');
+  } catch {
+    notifyAudio('Браузер не смог сохранить запись. Проверь свободное место и попробуй снова.');
+  }
 }
 
 async function removeAudio(key) {
@@ -609,8 +609,18 @@ function czechVoices() {
   return (window.speechSynthesis?.getVoices() || []).filter(voice => /^cs(?:-|$)/i.test(voice.lang));
 }
 
+function showAudioStop() {
+  const control = document.createElement('button');
+  control.type = 'button';
+  control.id = 'audio-stop';
+  control.className = 'button primary audio-playback';
+  control.textContent = 'Остановить озвучку';
+  control.addEventListener('click', stopAudio, { once: true });
+  document.body.append(control);
+}
 function stopAudio() {
   playbackRequest++;
+  document.querySelector('#audio-stop')?.remove();
   window.speechSynthesis?.cancel();
   document.querySelector('#audio-playback')?.remove();
   if (audioPlayer) {
@@ -644,6 +654,7 @@ async function playAudio(key) {
       }, { once: true });
       try {
         await player.play();
+        if (audioPlayer === player) showAudioStop();
       } catch {
         if (audioPlayer !== player) return;
         player.controls = true;
@@ -676,11 +687,16 @@ function speak(task, isPhrase = false) {
       phrase.voice = voice;
       phrase.lang = 'cs-CZ';
       phrase.rate = 0.78;
+      const request = playbackRequest;
+      phrase.onend = () => { if (request === playbackRequest) stopAudio(); };
       phrase.onerror = () => {
+        if (request !== playbackRequest) return;
+        stopAudio();
         hint = 'Не удалось запустить чешскую озвучку.';
+        notifyAudio(hint);
         updateTimer();
       };
-      engine.cancel();
+      showAudioStop();
       engine.speak(phrase);
       hint = '';
     }
@@ -688,6 +704,12 @@ function speak(task, isPhrase = false) {
   if (hint) notifyAudio(hint);
   updateTimer();
 }
+window.addEventListener?.('storage', event => {
+  if (event.key !== storageKey) return;
+  const saved = loadProgress();
+  Object.assign(progress, saved);
+  render();
+});
 window.speechSynthesis?.getVoices();
 window.speechSynthesis?.addEventListener('voiceschanged', () => { if (view === 'audio') render(); });
 if (window.indexedDB) audioTransaction('readonly', store => store.getAllKeys()).then(keys => {
@@ -720,7 +742,7 @@ app.addEventListener('click', event => {
       break;
     }
     case 'next': {
-      const next = firstUnfinished();
+      const next = firstUnfinished(selection);
       if (metrics().complete === metrics().total) {
         view = 'progress';
         render();
@@ -733,6 +755,7 @@ app.addEventListener('click', event => {
     case 'task':
       showTaskDetails = getTask().key === value ? !showTaskDetails : true;
       selectedTask = value;
+      save();
       render();
       app.querySelector(`[data-action="task"][data-value="${value}"]`)?.focus({ preventScroll: true });
       break;
@@ -752,6 +775,7 @@ app.addEventListener('click', event => {
       if (active) {
         openSession(active.week, active.day);
         selectedTask = active.task.key;
+        save();
         render();
       }
       break;
@@ -765,7 +789,6 @@ app.addEventListener('click', event => {
       window.scrollTo(0, 0);
       break;
     case 'play-audio': void playAudio(value); break;
-    case 'upload-audio': chooseAudio(value); break;
     case 'remove-audio': void removeAudio(value); break;
     case 'audio-test':
       stopAudio();
@@ -816,7 +839,11 @@ app.addEventListener('input', event => {
 
 app.addEventListener('change', event => {
   const input = event.target;
-  if (input.id === 'audio-edit') {
+  if (input.dataset.audioKey) {
+    const file = input.files[0];
+    input.value = '';
+    void saveAudio(input.dataset.audioKey, file);
+  } else if (input.id === 'audio-edit') {
     progress.audio.editing = input.checked;
     save();
     render();
@@ -826,8 +853,12 @@ app.addEventListener('change', event => {
     save();
   } else if (input.dataset.task) {
     const id = taskId(currentWeek(), selection.day, input.dataset.task);
-    if (input.checked) progress.checked[id] = true;
-    else delete progress.checked[id];
+    if (input.checked) {
+      progress.checked[id] = true;
+      if (progress.activeId === id) pause(id);
+    } else {
+      delete progress.checked[id];
+    }
     selectedTask = input.dataset.task;
     showTaskDetails = true;
     save();
