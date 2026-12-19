@@ -279,13 +279,16 @@ function taskDetails(task) {
         <p class="task-example">${escaped(task.text)}</p>
         <details class="answers" open><summary>Примеры с переводом</summary>${pairsTable(task.examples)}</details>
         <p><b>Попробуй сам.</b> ${escaped(task.instruction)}</p>
-      </div>` : `<p>${escaped(task.instruction)}</p>
+      </div>` : `<p>${escaped(task.dictation ? 'Для записи на слух сверни «Текст диктанта» и нажми «Прослушать». Затем раскрой текст и сверь запись.' : task.instruction)}</p>
       ${task.text ? `<p class="task-example">${escaped(task.text)}</p>` : ''}`}
     ${task.items ? `<ul class="exercise-list">${task.items.map(text => `<li>${escaped(text)}</li>`).join('')}</ul>` : ''}
     ${task.cards ? `<button class="button subtle" data-action="task-cards" data-value="${task.key}">Открыть карточки <span aria-hidden="true">→</span></button>` : ''}
     ${Number.isInteger(task.phraseTopic) ? `<button class="button subtle" data-action="open-phrase" data-value="${task.phraseTopic}">Открыть фразы и диалог</button>` : ''}
     ${task.dictation ? `<button class="button subtle" data-action="play-audio" data-value="task:${selection.week}:${selection.day}:${task.key}">Прослушать</button>
-    ${audioTools('task:' + selection.week + ':' + selection.day + ':' + task.key)}${answerBox(task.dictation,'Показать текст диктанта')}` : ''}
+    ${audioTools('task:' + selection.week + ':' + selection.day + ':' + task.key)}
+    <details class="answers" open><summary>Текст диктанта</summary>
+      <p class="task-example" lang="cs">${escaped(task.dictation)}</p>
+    </details>` : ''}
     ${task.pairs ? pairsTable(task.pairs) : ''}
     ${task.table ? `<details class="answers"><summary>Таблица глаголов</summary><div class="table-scroll"><table>
       <thead><tr>${task.table[0].map(col => `<th scope="col">${escaped(col)}</th>`).join('')}</tr></thead>
